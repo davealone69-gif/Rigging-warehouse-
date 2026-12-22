@@ -325,9 +325,15 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             try {
-                val learnedPrompt = knowledgeRepository.buildLearnedPromptBlock(snapshot.selectedCategory)
+                val learnedPrompt = knowledgeRepository.buildLearnedPromptBlock(
+                    if (isHeadCloneMode) RigCategory.HEAD_CLONE else snapshot.selectedCategory
+                )
                 val model = if (isHeadCloneMode) {
-                    val cloned = repository.cloneHeadFromImage(bitmap) { stage, detail, chars ->
+                    val cloned = repository.cloneHeadFromImage(
+                        bitmap = bitmap,
+                        localLlmConfig = snapshot.localLlmConfig,
+                        learnedRulesPrompt = learnedPrompt
+                    ) { stage, detail, chars ->
                         _state.update { it.copy(rigState = RigUiState.Converting(stage, detail, chars)) }
                     }
                     // Upgrade cloned portrait with separate upper/lower dental arches, extendable fangs & 3-bone tongue
