@@ -220,6 +220,7 @@ fun LocalLlmSettingsCard(
                             Surface(
                                 onClick = {
                                     draftUrl = preset.defaultUrl
+                                    draftEnabled = true
                                     if (draftModel.isBlank()) draftModel = preset.exampleModel
                                 },
                                 shape = RoundedCornerShape(10.dp),
