@@ -1,0 +1,162 @@
+package com.example.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Log
+import com.example.model.ArmorPiece
+import com.example.model.CollectedArmoryItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+
+private const val TAG = "ArmoryCollectionStore"
+private const val COLLECTION_DIR = "armory_collection"
+private const val INDEX_FILE = "items.json"
+
+class ArmoryCollectionStore(private val context: Context) {
+
+    private val baseDir: File
+        get() = File(context.filesDir, COLLECTION_DIR).apply { mkdirs() }
+
+    private val indexFile: File
+        get() = File(baseDir, INDEX_FILE)
+
+    suspend fun loadAll(): List<CollectedArmoryItem> = withContext(Dispatchers.IO) {
+        if (!indexFile.exists()) return@withContext emptyList()
+        try {
+            val raw = indexFile.readText(Charsets.UTF_8)
+            parseItemsJson(raw)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read armory collection index", e)
+            emptyList()
+        }
+    }
+
+    suspend fun saveItem(item: CollectedArmoryItem, bitmap: Bitmap): CollectedArmoryItem = withContext(Dispatchers.IO) {
+        val safeName = item.id.replace(Regex("[^a-zA-Z0-9_-]"), "_") + ".jpg"
+        val thumbFile = File(baseDir, safeName)
+        FileOutputStream(thumbFile).use { fos ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+        }
+        val saved = item.copy(thumbnailPath = thumbFile.absolutePath)
+        val existing = loadAll().filterNot { it.id == saved.id }
+        val updated = listOf(saved) + existing
+        writeIndex(updated)
+        saved
+    }
+
+    suspend fun deleteItem(id: String): List<CollectedArmoryItem> = withContext(Dispatchers.IO) {
+        val existing = loadAll()
+        val removed = existing.firstOrNull { it.id == id }
+        if (removed != null && removed.thumbnailPath.isNotBlank()) {
+            val file = File(removed.thumbnailPath)
+            if (file.exists() && file.canonicalPath.startsWith(baseDir.canonicalPath)) {
+                file.delete()
+            }
+        }
+        val updated = existing.filterNot { it.id == id }
+        writeIndex(updated)
+        updated
+    }
+
+    suspend fun loadThumbnail(path: String): Bitmap? = withContext(Dispatchers.IO) {
+        if (path.isBlank()) return@withContext null
+        try {
+            val file = File(path)
+            if (!file.exists()) return@withContext null
+            BitmapFactory.decodeFile(file.absolutePath)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to decode thumbnail $path", e)
+            null
+        }
+    }
+
+    private fun writeIndex(items: List<CollectedArmoryItem>) {
+        indexFile.writeText(serializeItemsJson(items), Charsets.UTF_8)
+    }
+
+    companion object {
+        fun serializeItemsJson(items: List<CollectedArmoryItem>): String {
+            val arr = JSONArray()
+            for (item in items) {
+                val obj = JSONObject()
+                obj.put("id", item.id)
+                obj.put("title", item.title)
+                obj.put("styleTag", item.styleTag)
+                obj.put("category", item.category)
+                obj.put("sourceLabel", item.sourceLabel)
+                obj.put("summary", item.summary)
+                obj.put("calloutPrompt", item.calloutPrompt)
+                obj.put("thumbnailPath", item.thumbnailPath)
+                obj.put("createdAtMs", item.createdAtMs)
+
+                val paletteArr = JSONArray()
+                item.paletteHexes.forEach { paletteArr.put(it) }
+                obj.put("paletteHexes", paletteArr)
+
+                val piecesArr = JSONArray()
+                item.pieces.forEach { piece ->
+                    piecesArr.put(
+                        JSONObject().apply {
+                            put("name", piece.name)
+                            put("slot", piece.slot)
+                            put("material", piece.material)
+                            put("colorHex", piece.colorHex)
+                        }
+                    )
+                }
+                obj.put("pieces", piecesArr)
+                arr.put(obj)
+            }
+            return arr.toString()
+        }
+
+        fun parseItemsJson(raw: String): List<CollectedArmoryItem> {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<CollectedArmoryItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val palette = mutableListOf<String>()
+                obj.optJSONArray("paletteHexes")?.let { pArr ->
+                    for (j in 0 until pArr.length()) {
+                        pArr.optString(j).takeIf { it.isNotBlank() }?.let(palette::add)
+                    }
+                }
+                val pieces = mutableListOf<ArmorPiece>()
+                obj.optJSONArray("pieces")?.let { pcArr ->
+                    for (j in 0 until pcArr.length()) {
+                        val p = pcArr.optJSONObject(j) ?: continue
+                        pieces.add(
+                            ArmorPiece(
+                                name = p.optString("name", "Piece"),
+                                slot = p.optString("slot", "Torso"),
+                                material = p.optString("material", "Steel"),
+                                colorHex = p.optString("colorHex", "#94A3B8")
+                            )
+                        )
+                    }
+                }
+                list.add(
+                    CollectedArmoryItem(
+                        id = obj.optString("id"),
+                        title = obj.optString("title", "Collected Outfit"),
+                        styleTag = obj.optString("styleTag", "Custom"),
+                        category = obj.optString("category", "Custom"),
+                        sourceLabel = obj.optString("sourceLabel", "Imported"),
+                        summary = obj.optString("summary", ""),
+                        calloutPrompt = obj.optString("calloutPrompt", ""),
+                        paletteHexes = palette,
+                        pieces = pieces,
+                        thumbnailPath = obj.optString("thumbnailPath", ""),
+                        createdAtMs = obj.optLong("createdAtMs", 0L)
+                    )
+                )
+            }
+            return list
+        }
+    }
+}

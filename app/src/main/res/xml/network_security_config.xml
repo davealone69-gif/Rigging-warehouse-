@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Allow HTTP only for user-configured local LAN / loopback LLM servers (e.g. Ollama, LM Studio).
+         LocalLlmClient enforces HTTPS for all public internet hosts. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
