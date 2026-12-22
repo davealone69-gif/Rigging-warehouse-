@@ -9,7 +9,7 @@ data class LocalLlmConfig(
     val apiKey: String = "",
     val includeKnowledgeContext: Boolean = true
 ) {
-    fun isReadyForChat(): Boolean = enabled && baseUrl.isNotBlank()
+    fun isReadyForChat(): Boolean = enabled && baseUrl.isNotBlank() && modelName.isNotBlank()
 
     fun displayModelName(): String = modelName.trim().ifBlank { "default" }
 }
@@ -26,20 +26,20 @@ object LocalLlmPresets {
         LocalLlmPreset(
             id = "ollama",
             label = "Ollama",
-            defaultUrl = "http://192.168.1.100:11434/v1",
-            exampleModel = "llama3.2"
+            defaultUrl = "http://127.0.0.1:11434/v1",
+            exampleModel = ""
         ),
         LocalLlmPreset(
             id = "lm_studio",
             label = "LM Studio",
-            defaultUrl = "http://192.168.1.100:1234/v1",
-            exampleModel = "local-model"
+            defaultUrl = "http://192.168.1.100:8080/v1",
+            exampleModel = ""
         ),
         LocalLlmPreset(
             id = "llamacpp",
             label = "llama.cpp",
             defaultUrl = "http://192.168.1.100:8080/v1",
-            exampleModel = "default"
+            exampleModel = ""
         )
     )
 }
