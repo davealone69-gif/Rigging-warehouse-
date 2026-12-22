@@ -306,8 +306,7 @@ class RigConversionRepository {
                 prompt = promptText,
                 maxTokens = 12000
             )
-        } else {
- { model ->
+        } else runWithFallback { model ->
             val buffer = StringBuilder()
             onProgress(ConversionStage.ANALYZING_SILHOUETTE, "Scanning subject silhouette and proportions…", 0)
             model.generateContentStream(inputContent).collect { chunk ->
@@ -332,9 +331,6 @@ class RigConversionRepository {
                 }
             }
             buffer.toString()
-        }
-
-
         }
 
         if (jsonText.isBlank()) {
@@ -380,8 +376,7 @@ Pick the closest hairStyle from SHORT, MEDIUM, LONG, BUZZ, BALD, CURLY, SPIKY, H
                 prompt = promptText,
                 maxTokens = 7000
             )
-        } else {
-(primaryHeadModel, fallbackHeadModel) { model ->
+        } else runWithFallback(primaryHeadModel, fallbackHeadModel) { model ->
             val buffer = StringBuilder()
             onProgress(ConversionStage.ANALYZING_SILHOUETTE, "Scanning facial landmarks and skin/hair tones…", 0)
             model.generateContentStream(inputContent).collect { chunk ->
@@ -406,9 +401,6 @@ Pick the closest hairStyle from SHORT, MEDIUM, LONG, BUZZ, BALD, CURLY, SPIKY, H
                 }
             }
             buffer.toString()
-        }
-
-
         }
 
         if (jsonText.isBlank()) {
@@ -527,16 +519,12 @@ Return:
                 prompt = promptText,
                 maxTokens = 7000
             )
-        } else {
-(primaryArmoryModel, fallbackArmoryModel) { gm ->
+        } else runWithFallback(primaryArmoryModel, fallbackArmoryModel) { gm ->
             val buffer = StringBuilder()
             gm.generateContentStream(inputContent).collect { chunk ->
                 buffer.append(chunk.text.orEmpty())
             }
             buffer.toString()
-        }
-
-
         }
 
         if (jsonText.isBlank()) {
