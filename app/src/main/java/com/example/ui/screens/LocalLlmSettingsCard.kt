@@ -183,15 +183,15 @@ fun LocalLlmSettingsCard(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Use Local LLM for Close-Up Chat",
+                                text = "Use Local LLM for Chat and Image Analysis",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = if (draftEnabled) {
-                                    "Routes chat to your OpenAI-compatible server."
+                                    "Routes chat, image-to-rig, head cloning, and armory extraction to your configured server. Image workflows require a vision-capable model."
                                 } else {
-                                    "Built-in AI handles chat until you turn this on."
+                                    "The configured local model is not used until enabled and a model is selected."
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -207,6 +207,12 @@ fun LocalLlmSettingsCard(
                             modifier = Modifier.testTag("local_llm_enable_switch")
                         )
                     }
+
+                    Text(
+                        text = "Ollama on this phone uses 127.0.0.1:11434. For a PC-hosted server, replace the example IP with your PC's LAN address. Image analysis needs a vision model; text-only models work for chat only.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     // Server quick-fill presets
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -264,7 +270,7 @@ fun LocalLlmSettingsCard(
                         value = draftModel,
                         onValueChange = { draftModel = it },
                         label = { Text("Model name") },
-                        placeholder = { Text("llama3.2, qwen2.5:14b, etc.") },
+                        placeholder = { Text("Test connection, then select a discovered model") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
