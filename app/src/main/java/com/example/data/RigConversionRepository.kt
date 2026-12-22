@@ -287,6 +287,7 @@ class RigConversionRepository {
         density: RigDensity,
         learnedRulesPrompt: String = "",
         onAutoRepairs: (List<String>) -> Unit = {},
+        localLlmConfig: LocalLlmConfig? = null,
         onProgress: (ConversionStage, String, Int) -> Unit
     ): RiggedModel3D {
         val scaledBitmap = withContext(Dispatchers.Default) { downscaleForInference(bitmap) }
@@ -296,7 +297,17 @@ class RigConversionRepository {
             text(promptText)
         }
 
-        val jsonText = runWithFallback { model ->
+        val localConfig = localLlmConfig?.takeIf { it.isReadyForChat() }
+        val jsonText = if (localConfig != null) {
+            onProgress(ConversionStage.ANALYZING_SILHOUETTE, "Sending image to configured local vision model…", 0)
+            LocalLlmClient.generateVisionCompletion(
+                config = localConfig,
+                bitmap = scaledBitmap,
+                prompt = promptText,
+                maxTokens = 12000
+            )
+        } else {
+ { model ->
             val buffer = StringBuilder()
             onProgress(ConversionStage.ANALYZING_SILHOUETTE, "Scanning subject silhouette and proportions…", 0)
             model.generateContentStream(inputContent).collect { chunk ->
@@ -323,6 +334,9 @@ class RigConversionRepository {
             buffer.toString()
         }
 
+
+        }
+
         if (jsonText.isBlank()) {
             throw IllegalStateException("The model returned an empty 3D rig response.")
         }
@@ -339,22 +353,35 @@ class RigConversionRepository {
 
     suspend fun cloneHeadFromImage(
         bitmap: Bitmap,
+        localLlmConfig: LocalLlmConfig? = null,
+        learnedRulesPrompt: String = "",
         onProgress: (ConversionStage, String, Int) -> Unit
     ): RiggedModel3D {
         val scaledBitmap = withContext(Dispatchers.Default) { downscaleForInference(bitmap) }
+        val learnedBlock = learnedRulesPrompt.takeIf { it.isNotBlank() }?.let { "\n\n$it" }.orEmpty()
         val promptText = """
 Analyze the face/head in this image carefully to clone it as a detailed 3D bust with a 62-joint facial rig for close-up chat.
 Sample exact realistic colors (skin, subtle skin shadow, cheek tint, eyebrows, eye iris, sclera, lips, inner mouth, hair, hair highlight streak if any, collar/shoulders, glasses/beard if present).
 Estimate accurate facial proportion ratios around 1.0 (faceWidthRatio, faceHeightRatio, jawWidthRatio, chinLengthRatio, eyeSpacingRatio, eyeSizeRatio, noseWidthRatio, noseLengthRatio, lipFullnessRatio, mouthWidthRatio, earSizeRatio).
 Pick the closest hairStyle from SHORT, MEDIUM, LONG, BUZZ, BALD, CURLY, SPIKY, HELMET.
-        """.trimIndent()
+        """.trimIndent() + learnedBlock
 
         val inputContent = content {
             image(scaledBitmap)
             text(promptText)
         }
 
-        val jsonText = runWithFallback(primaryHeadModel, fallbackHeadModel) { model ->
+        val localConfig = localLlmConfig?.takeIf { it.isReadyForChat() }
+        val jsonText = if (localConfig != null) {
+            onProgress(ConversionStage.ANALYZING_SILHOUETTE, "Sending portrait to configured local vision model…", 0)
+            LocalLlmClient.generateVisionCompletion(
+                config = localConfig,
+                bitmap = scaledBitmap,
+                prompt = promptText,
+                maxTokens = 7000
+            )
+        } else {
+(primaryHeadModel, fallbackHeadModel) { model ->
             val buffer = StringBuilder()
             onProgress(ConversionStage.ANALYZING_SILHOUETTE, "Scanning facial landmarks and skin/hair tones…", 0)
             model.generateContentStream(inputContent).collect { chunk ->
@@ -379,6 +406,9 @@ Pick the closest hairStyle from SHORT, MEDIUM, LONG, BUZZ, BALD, CURLY, SPIKY, H
                 }
             }
             buffer.toString()
+        }
+
+
         }
 
         if (jsonText.isBlank()) {
@@ -465,7 +495,8 @@ User: $userMessage
 
     suspend fun extractArmoryItemFromImage(
         bitmap: Bitmap,
-        sourceLabel: String
+        sourceLabel: String,
+        localLlmConfig: LocalLlmConfig? = null
     ): CollectedArmoryItem {
         val scaledBitmap = withContext(Dispatchers.Default) { downscaleForInference(bitmap) }
         val prompt = """
@@ -487,12 +518,25 @@ Return:
             text(prompt)
         }
 
-        val jsonText = runWithFallback(primaryArmoryModel, fallbackArmoryModel) { gm ->
+        val localConfig = localLlmConfig?.takeIf { it.isReadyForChat() }
+        val jsonText = if (localConfig != null) {
+            // Local vision model selected for this extraction.
+            LocalLlmClient.generateVisionCompletion(
+                config = localConfig,
+                bitmap = scaledBitmap,
+                prompt = promptText,
+                maxTokens = 7000
+            )
+        } else {
+(primaryArmoryModel, fallbackArmoryModel) { gm ->
             val buffer = StringBuilder()
             gm.generateContentStream(inputContent).collect { chunk ->
                 buffer.append(chunk.text.orEmpty())
             }
             buffer.toString()
+        }
+
+
         }
 
         if (jsonText.isBlank()) {
