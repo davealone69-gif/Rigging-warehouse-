@@ -1,5 +1,8 @@
 package com.example.data
 
+import android.graphics.Bitmap
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import com.example.model.FacialExpression
 import com.example.model.HeadChatMessage
 import com.example.model.RiggedModel3D
@@ -139,6 +142,101 @@ object LocalLlmClient {
                 latencyMs = latency,
                 message = "Could not reach $baseUrl (${e.message ?: "connection failed"})."
             )
+        }
+    }
+
+    /**
+     * Sends an image and instruction to an OpenAI-compatible vision model.
+     * The configured endpoint must expose /v1/chat/completions and the selected
+     * model must support image_url data URLs. This path is used for local image-to-rig
+     * and armory extraction so those workflows do not require Firebase.
+     */
+    suspend fun generateVisionCompletion(
+        config: LocalLlmConfig,
+        bitmap: Bitmap,
+        prompt: String,
+        maxTokens: Int = 12000
+    ): String = withContext(Dispatchers.IO) {
+        if (!config.isReadyForChat()) {
+            throw IOException("Enable Local LLM and configure its server URL first.")
+        }
+        val baseUrl = validateAndNormalizeUrl(config.baseUrl).getOrThrow()
+        val targetModel = config.modelName.trim().ifBlank {
+            throw IOException("Select a model from the discovered model list before running image analysis.")
+        }
+        val imageBytes = ByteArrayOutputStream().use { output ->
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 88, output)) {
+                throw IOException("Could not encode the selected image for the local vision model.")
+            }
+            output.toByteArray()
+        }
+        val imageDataUrl = "data:image/jpeg;base64," +
+            Base64.encodeToString(imageBytes, Base64.NO_WRAP)
+        val userContent = JSONArray().apply {
+            put(JSONObject().put("type", "text").put("text", prompt))
+            put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put(
+                        "image_url",
+                        JSONObject()
+                            .put("url", imageDataUrl)
+                            .put("detail", "high")
+                    )
+            )
+        }
+        val messages = JSONArray().apply {
+            put(
+                JSONObject()
+                    .put("role", "system")
+                    .put(
+                        "content",
+                        "You are a precise visual 3D rigging assistant. Return one complete valid JSON object only. " +
+                            "Do not use Markdown fences, explanations, or omit required fields."
+                    )
+            )
+            put(JSONObject().put("role", "user").put("content", userContent))
+        }
+        val payload = JSONObject().apply {
+            put("model", targetModel)
+            put("messages", messages)
+            put("temperature", 0.2)
+            put("max_tokens", maxTokens.coerceIn(512, 16000))
+            put("stream", false)
+        }
+        val request = Request.Builder()
+            .url("$baseUrl/chat/completions")
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .header("Accept", "application/json")
+            .apply {
+                if (config.apiKey.isNotBlank()) {
+                    header("Authorization", "Bearer ${config.apiKey.trim()}")
+                }
+            }
+            .build()
+        val visionClient = client.newBuilder()
+            .readTimeout(240, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+        visionClient.newCall(request).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val hint = when (response.code) {
+                    400, 422 -> "The local model server rejected the image request. Check that the selected model supports vision."
+                    401, 403 -> "Local vision model rejected the API key (HTTP ${response.code})."
+                    404 -> "Local vision endpoint or model was not found (HTTP 404)."
+                    else -> "Local vision model returned HTTP ${response.code}."
+                }
+                throw IOException(hint)
+            }
+            val content = extractAssistantContent(rawBody)
+                ?: throw IOException("Local vision model returned an empty completion.")
+            val cleaned = content
+                .replace(THINK_BLOCK_REGEX, "")
+                .trim()
+            CODE_FENCE_JSON_REGEX.find(cleaned)?.groupValues?.get(1)
+                ?: FIRST_JSON_OBJ_REGEX.find(cleaned)?.value
+                ?: throw IOException("Local vision model did not return a JSON object.")
         }
     }
 
