@@ -10,10 +10,6 @@ class RigKnowledgeRepository(private val dao: RigKnowledgeDao) {
 
     suspend fun ensureBaselineRules() {
         val now = System.currentTimeMillis()
-        if (dao.getRuleCount() > 0) {
-            ensureWingSkeletonRule(now)
-            return
-        }
         val baselines = listOf(
             RigLearningRuleEntity(
                 ruleKey = "ALL::CYCLE_HIERARCHY",
@@ -56,7 +52,13 @@ class RigKnowledgeRepository(private val dao: RigKnowledgeDao) {
                 updatedAtMs = now
             )
         )
-        baselines.forEach { dao.insertRule(it) }
+        // Seed every missing built-in rule independently. A partially populated database
+        // must not permanently skip the remaining baseline knowledge.
+        baselines.forEach { rule ->
+            if (dao.getRuleByKey(rule.ruleKey) == null) {
+                dao.insertRule(rule)
+            }
+        }
         ensureWingSkeletonRule(now)
     }
 
