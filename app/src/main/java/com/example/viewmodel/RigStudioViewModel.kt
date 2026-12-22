@@ -1140,7 +1140,11 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _state.update { it.copy(isExtractingArmory = true, scraperError = null) }
             try {
-                val extracted = repository.extractArmoryItemFromImage(bitmap, sourceLabel)
+                val extracted = repository.extractArmoryItemFromImage(
+                    bitmap = bitmap,
+                    sourceLabel = sourceLabel,
+                    localLlmConfig = _state.value.localLlmConfig
+                )
                 val saved = armoryStore.saveItem(extracted, bitmap)
                 _state.update { cur ->
                     cur.copy(
