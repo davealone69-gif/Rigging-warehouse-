@@ -397,7 +397,7 @@ fun DiagnosticsScreen(
                             }
                         }
                         Text(
-                            text = "Tap any rigging issue below to store a correction rule inside the Room AI Knowledge Database. Active rules are injected into future AI 3D conversions.",
+                            text = "Tap any rigging issue below to store a correction rule in the local Room database. Active rules are retrieved and added to supported image-analysis prompts and local chat. This is retrieval-based guidance, not model training: it does not fine-tune an LLM or change model weights.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
