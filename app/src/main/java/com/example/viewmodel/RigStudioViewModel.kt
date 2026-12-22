@@ -344,6 +344,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         category = snapshot.selectedCategory,
                         density = snapshot.selectedDensity,
                         learnedRulesPrompt = learnedPrompt,
+                        localLlmConfig = snapshot.localLlmConfig,
                         onAutoRepairs = { repairList ->
                             viewModelScope.launch {
                                 val summary = repairList.take(2).joinToString("; ")
