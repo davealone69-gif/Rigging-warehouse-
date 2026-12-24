@@ -1,5 +1,8 @@
 package com.example.data
 
+import android.graphics.Bitmap
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import com.example.model.FacialExpression
 import com.example.model.HeadChatMessage
 import com.example.model.RiggedModel3D
@@ -25,7 +28,7 @@ object LocalLlmClient {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
@@ -140,6 +143,89 @@ object LocalLlmClient {
                 message = "Could not reach $baseUrl (${e.message ?: "connection failed"})."
             )
         }
+    }
+
+    /**
+     * Sends an image and a structured-output prompt to a local OpenAI-compatible vision model.
+     * The image is encoded in memory and is never uploaded to a hosted service.
+     */
+    suspend fun generateVisionJson(
+        config: LocalLlmConfig,
+        bitmap: Bitmap,
+        prompt: String,
+        maxTokens: Int = 8192
+    ): String = withContext(Dispatchers.IO) {
+        if (!config.isReadyForChat()) {
+            throw IllegalStateException("Local AI is not configured. Enable Local LLM and save its server URL and text model first.")
+        }
+        val baseUrl = validateAndNormalizeUrl(config.baseUrl).getOrThrow()
+        val targetModel = config.imageModelName()
+        if (targetModel.isBlank()) {
+            throw IllegalStateException("Enter a vision-capable Ollama model in Vision model name.")
+        }
+        val imageBytes = ByteArrayOutputStream().use { output ->
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)) {
+                throw IOException("Could not encode the selected image for local inference.")
+            }
+            output.toByteArray()
+        }
+        if (imageBytes.size > 8 * 1024 * 1024) {
+            throw IOException("Encoded image exceeds the 8 MB local inference limit.")
+        }
+        val imageData = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
+        val content = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", prompt))
+            .put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageData"))
+            )
+        val messages = JSONArray().put(
+            JSONObject()
+                .put("role", "user")
+                .put("content", content)
+        )
+        val payload = JSONObject().apply {
+            put("model", targetModel)
+            put("messages", messages)
+            put("temperature", 0.1)
+            put("max_tokens", maxTokens)
+            put("stream", false)
+            put("response_format", JSONObject().put("type", "json_object"))
+        }
+        val request = Request.Builder()
+            .url("$baseUrl/chat/completions")
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .header("Accept", "application/json")
+            .apply {
+                if (config.apiKey.isNotBlank()) {
+                    header("Authorization", "Bearer ${config.apiKey.trim()}")
+                }
+            }
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val detail = when (response.code) {
+                    400, 422 -> "The selected local model may not support image input or JSON mode. Choose a vision-capable Ollama model."
+                    401, 403 -> "Local vision model rejected the API key (HTTP ${response.code})."
+                    404 -> "Local vision model or /chat/completions endpoint was not found (HTTP 404)."
+                    else -> "Local vision model returned HTTP ${response.code}: ${body.take(240)}"
+                }
+                throw IOException(detail)
+            }
+            val raw = extractAssistantContent(body)
+                ?: throw IOException("Local vision model returned an empty completion.")
+            extractJsonObject(raw)
+                ?: throw IOException("Local vision model did not return a valid JSON object. Try a vision model with reliable JSON output.")
+        }
+    }
+
+    private fun extractJsonObject(raw: String): String? {
+        val cleaned = raw.replace(THINK_BLOCK_REGEX, "").trim()
+        val fenced = CODE_FENCE_JSON_REGEX.find(cleaned)?.groupValues?.get(1)
+        val candidate = fenced ?: FIRST_JSON_OBJ_REGEX.find(cleaned)?.value ?: return null
+        return runCatching { JSONObject(candidate).toString() }.getOrNull()
     }
 
     suspend fun sendChatReply(
