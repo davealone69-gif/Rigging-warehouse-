@@ -106,8 +106,38 @@ class ArmoryCollectionStore(private val context: Context) {
         if (path.isBlank()) return@withContext null
         try {
             val file = File(path)
-            if (!file.exists()) return@withContext null
-            BitmapFactory.decodeFile(file.absolutePath)
+            if (!file.isFile) return@withContext null
+
+            // Older collection entries may point at full-resolution source images.
+            // Read their bounds first and sample during decode so opening the collection
+            // never allocates a full-size bitmap for every saved entry.
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > MAX_THUMBNAIL_EDGE) {
+                sampleSize *= 2
+            }
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, options) ?: return@withContext null
+            val maxEdge = maxOf(decoded.width, decoded.height)
+            if (maxEdge <= MAX_THUMBNAIL_EDGE) {
+                decoded
+            } else {
+                val scale = MAX_THUMBNAIL_EDGE.toFloat() / maxEdge.toFloat()
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * scale).toInt().coerceAtLeast(1),
+                    (decoded.height * scale).toInt().coerceAtLeast(1),
+                    true
+                ).also { scaled ->
+                    if (scaled !== decoded && !decoded.isRecycled) decoded.recycle()
+                }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to decode thumbnail $path", e)
             null
