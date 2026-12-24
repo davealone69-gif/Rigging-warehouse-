@@ -60,8 +60,8 @@ class LocalLlmStore(context: Context) {
 
     fun load(): LocalLlmConfig = LocalLlmConfig(
         enabled = prefs.getBoolean(KEY_ENABLED, false),
-        baseUrl = prefs.getString(KEY_BASE_URL, "").orEmpty(),
-        modelName = prefs.getString(KEY_MODEL_NAME, "").orEmpty(),
+        baseUrl = prefs.getString(KEY_BASE_URL, "http://127.0.0.1:11434/v1").orEmpty(),
+        modelName = prefs.getString(KEY_MODEL_NAME, "llama3.2:3b").orEmpty(),
         visionModelName = prefs.getString(KEY_VISION_MODEL_NAME, "").orEmpty(),
         apiKey = prefs.getString(KEY_API_KEY, "").orEmpty(),
         includeKnowledgeContext = prefs.getBoolean(KEY_INCLUDE_KB, true)
