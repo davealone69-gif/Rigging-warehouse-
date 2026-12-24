@@ -5,6 +5,8 @@ import com.example.data.ArmoryCollectionStore
 import com.example.data.CostumeLayoutMode
 import com.example.data.CostumeSheetPresets
 import com.example.data.ImageScraperClient
+import com.example.data.LocalLlmClient
+import com.example.data.LocalLlmConfig
 import com.example.data.RigConversionRepository
 import com.example.data.SamplePresets
 import com.example.data.db.RigKnowledgeRepository
@@ -13,7 +15,6 @@ import com.example.model.PosePreset
 import com.example.model.RigCategory
 import com.example.model.RiggedModel3D
 import com.example.model.WingType
-import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -109,7 +110,8 @@ object RigDiagnosticsEngine {
         context: Context,
         activeModel: RiggedModel3D?,
         knowledgeRepository: RigKnowledgeRepository,
-        armoryStore: ArmoryCollectionStore
+        armoryStore: ArmoryCollectionStore,
+        localLlmConfig: LocalLlmConfig
     ): DiagnosticSuiteResult = withContext(Dispatchers.Default) {
         val checks = mutableListOf<DiagnosticCheckResult>()
         var workingModel = activeModel
@@ -390,26 +392,33 @@ object RigDiagnosticsEngine {
             }
         })
 
-        // 10. Room AI Knowledge Database & Firebase Readiness Check
-        checks.add(runCheck("ai_knowledge_db", "AI Knowledge DB & Firebase AI") {
+        // 10. Local AI endpoint & Room Knowledge Database readiness
+        checks.add(runCheck("local_ai_knowledge_db", "Local AI & Knowledge Database") {
             knowledgeRepository.ensureBaselineRules()
             val (activeRules, reportCount) = knowledgeRepository.getCounts()
             val promptBlock = knowledgeRepository.buildLearnedPromptBlock(RigCategory.COSTUME_SHEET)
-            val firebaseReady = runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
-            if (activeRules > 0 && promptBlock.isNotBlank() && firebaseReady) {
-                Triple(
-                    DiagnosticStatus.PASS,
-                    "Room SQLite active ($activeRules learned rules, $reportCount prior reports) • Firebase AI ready.",
-                    emptyList()
-                )
-            } else if (!firebaseReady) {
-                Triple(
-                    DiagnosticStatus.FAILED,
-                    "Room DB healthy ($activeRules rules), but FirebaseApp is not initialized.",
-                    emptyList()
-                )
+            val databaseReady = activeRules > 0 && promptBlock.isNotBlank()
+            val localAi = if (localLlmConfig.isReadyForChat()) {
+                LocalLlmClient.testConnection(localLlmConfig)
             } else {
-                Triple(DiagnosticStatus.FAILED, "Room AI knowledge database returned empty rule block.", emptyList())
+                null
+            }
+            when {
+                !databaseReady -> Triple(
+                    DiagnosticStatus.FAILED,
+                    "Room SQLite knowledge database is not ready (active rules=$activeRules).",
+                    emptyList()
+                )
+                localAi?.ok == true -> Triple(
+                    DiagnosticStatus.PASS,
+                    "Room SQLite active ($activeRules learned rules, $reportCount prior reports) • Local Ollama connected (${localAi.latencyMs}ms).",
+                    emptyList()
+                )
+                else -> Triple(
+                    DiagnosticStatus.FAILED,
+                    "Room SQLite healthy ($activeRules rules, $reportCount reports), but local Ollama is unavailable: ${localAi?.message ?: "Enable Local AI and configure its endpoint/model."}",
+                    emptyList()
+                )
             }
         })
 
