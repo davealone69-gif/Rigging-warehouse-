@@ -235,6 +235,7 @@ object LocalLlmClient {
         userMessage: String,
         knowledgeContext: String
     ): Pair<String, FacialExpression> = withContext(Dispatchers.IO) {
+        if (!config.isReadyForChat()) throw IllegalStateException("Enable Local AI and configure its local text model before using character chat.")
         val baseUrl = validateAndNormalizeUrl(config.baseUrl).getOrThrow()
         val targetModel = config.modelName.trim().ifBlank { "default" }
 
