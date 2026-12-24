@@ -181,7 +181,7 @@ object RigBundleExporter {
         appendLine()
         appendLine("1. Run an OpenAI-compatible local server on your PC (e.g. Ollama on port `11434`, LM Studio on port `1234`, or `llama.cpp` server on port `8080`).")
         appendLine("2. Open **RigForge → Diagnostics & AI DB → Plug-In Local LLM**.")
-        appendLine("3. Enter your server base URL (ending in `/v1`), tap **Test Connection**, pick your model, and toggle **Use Local LLM for Close-Up Chat**.")
+        appendLine("3. Enter your server base URL (ending in `/v1`), tap **Test Connection**, pick your model, and toggle **Use Local AI for all rigging and chat**. Set a separate vision model for image-to-rig, head cloning and armory extraction.")
         appendLine("4. Feed `knowledge/rigforge_agent_skill.md` and `knowledge/rigforge_knowledge_db.json` into your local agent's memory or system prompt.")
         appendLine()
         appendLine("## Full Android Source Project ZIP")
