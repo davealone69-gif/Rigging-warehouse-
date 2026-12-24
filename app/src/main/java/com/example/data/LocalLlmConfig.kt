@@ -6,10 +6,13 @@ data class LocalLlmConfig(
     val enabled: Boolean = false,
     val baseUrl: String = "",
     val modelName: String = "",
+    val visionModelName: String = "",
     val apiKey: String = "",
     val includeKnowledgeContext: Boolean = true
 ) {
-    fun isReadyForChat(): Boolean = enabled && baseUrl.isNotBlank()
+    fun isReadyForChat(): Boolean = enabled && baseUrl.isNotBlank() && modelName.isNotBlank()
+
+    fun imageModelName(): String = visionModelName.trim().ifBlank { modelName.trim() }
 
     fun displayModelName(): String = modelName.trim().ifBlank { "default" }
 }
@@ -59,6 +62,7 @@ class LocalLlmStore(context: Context) {
         enabled = prefs.getBoolean(KEY_ENABLED, false),
         baseUrl = prefs.getString(KEY_BASE_URL, "").orEmpty(),
         modelName = prefs.getString(KEY_MODEL_NAME, "").orEmpty(),
+        visionModelName = prefs.getString(KEY_VISION_MODEL_NAME, "").orEmpty(),
         apiKey = prefs.getString(KEY_API_KEY, "").orEmpty(),
         includeKnowledgeContext = prefs.getBoolean(KEY_INCLUDE_KB, true)
     )
@@ -68,6 +72,7 @@ class LocalLlmStore(context: Context) {
             .putBoolean(KEY_ENABLED, config.enabled)
             .putString(KEY_BASE_URL, config.baseUrl.trim())
             .putString(KEY_MODEL_NAME, config.modelName.trim())
+            .putString(KEY_VISION_MODEL_NAME, config.visionModelName.trim())
             .putString(KEY_API_KEY, config.apiKey.trim())
             .putBoolean(KEY_INCLUDE_KB, config.includeKnowledgeContext)
             .apply()
@@ -82,6 +87,7 @@ class LocalLlmStore(context: Context) {
         const val KEY_ENABLED = "enabled"
         const val KEY_BASE_URL = "base_url"
         const val KEY_MODEL_NAME = "model_name"
+        const val KEY_VISION_MODEL_NAME = "vision_model_name"
         const val KEY_API_KEY = "api_key"
         const val KEY_INCLUDE_KB = "include_kb"
     }
