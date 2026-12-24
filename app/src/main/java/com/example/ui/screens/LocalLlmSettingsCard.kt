@@ -191,7 +191,7 @@ fun LocalLlmSettingsCard(
                             )
                             Text(
                                 text = if (draftEnabled) {
-                                    "Routes rig conversion, head cloning, armory extraction and chat to your local server. No Firebase or hosted fallback."
+                                    "Routes rig conversion, head cloning, armory extraction and chat to your local server. No cloud fallback."
                                 } else {
                                     "All AI tasks require this local server. No cloud AI fallback is available."
                                 },
