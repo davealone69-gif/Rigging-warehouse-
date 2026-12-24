@@ -133,9 +133,9 @@ data class RigStudioScreenState(
 
 class RigStudioViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = RigConversionRepository()
-    private val armoryStore = ArmoryCollectionStore(application)
     private val localLlmStore = LocalLlmStore(application)
+    private val repository = RigConversionRepository { localLlmStore.load() }
+    private val armoryStore = ArmoryCollectionStore(application)
     private val knowledgeRepository = RigKnowledgeRepository(
         RigDiagnosticsDatabase.getInstance(application).knowledgeDao()
     )
@@ -1249,7 +1249,8 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
                     context = getApplication(),
                     activeModel = _state.value.currentModel,
                     knowledgeRepository = knowledgeRepository,
-                    armoryStore = armoryStore
+                    armoryStore = armoryStore,
+                    localLlmConfig = _state.value.localLlmConfig
                 )
                 _state.update { cur ->
                     val updatedModel = result.repairedModel ?: cur.currentModel
