@@ -1129,22 +1129,32 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun extractAndSaveBitmap(bitmap: Bitmap, sourceLabel: String) {
-        if (_state.value.isExtractingArmory) return
+        if (_state.value.isExtractingArmory || bitmap.isRecycled) return
         viewModelScope.launch {
             _state.update { it.copy(isExtractingArmory = true, scraperError = null) }
             try {
                 val extracted = repository.extractArmoryItemFromImage(bitmap, sourceLabel)
                 val saved = armoryStore.saveItem(extracted, bitmap)
+                // Keep only the persisted 512px thumbnail in Compose state. Retaining the
+                // full source bitmap here kept every collected original alive in memory.
+                val thumbnail = armoryStore.loadThumbnail(saved.thumbnailPath)
+                    ?: throw IllegalStateException("The item was saved, but its thumbnail could not be reopened.")
                 _state.update { cur ->
                     cur.copy(
                         isExtractingArmory = false,
+                        previewBitmap = thumbnail,
+                        scraperPreviewBitmap = thumbnail,
+                        candidateThumbnails = emptyMap(),
+                        scrapedCandidates = emptyList(),
+                        selectedCandidateUrl = null,
                         armoryItems = listOf(saved) + cur.armoryItems.filterNot { it.id == saved.id },
-                        armoryThumbnails = cur.armoryThumbnails + (saved.id to bitmap),
+                        armoryThumbnails = cur.armoryThumbnails + (saved.id to thumbnail),
                         selectedArmoryFilter = ArmoryFilter.ALL,
                         statusMessage = "Collected ${saved.title} (${saved.pieces.size} pieces)"
                     )
                 }
             } catch (e: CancellationException) {
+                _state.update { it.copy(isExtractingArmory = false) }
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Armor/clothing extraction failed", e)
