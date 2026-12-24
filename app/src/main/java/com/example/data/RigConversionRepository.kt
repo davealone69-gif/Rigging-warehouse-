@@ -21,265 +21,17 @@ import com.example.model.RigDensity
 import com.example.model.RiggedModel3D
 import org.json.JSONObject
 import java.util.UUID
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 
 private const val TAG = "RigConversionRepo"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val MAX_INPUT_IMAGE_PX = 896
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded"
-)
 
-class RigConversionRepository {
-
-    private val vec3Schema: Schema = Schema.obj(
-        properties = mapOf(
-            "x" to Schema.double(description = "X coordinate or angle"),
-            "y" to Schema.double(description = "Y coordinate or angle"),
-            "z" to Schema.double(description = "Z coordinate or angle")
-        )
-    )
-
-    private val jointSchema: Schema = Schema.obj(
-        properties = mapOf(
-            "id" to Schema.string(description = "Unique snake_case joint identifier e.g. pelvis, spine_01, shoulder_l"),
-            "name" to Schema.string(description = "Human-readable bone name"),
-            "parentId" to Schema.string(description = "Parent joint id or null for root joint", nullable = true),
-            "restOffset" to vec3Schema,
-            "radius" to Schema.double(description = "Joint sphere radius in model units, typically 0.03 to 0.08"),
-            "boneGroup" to Schema.enumeration(
-                values = listOf("CORE", "SPINE", "HEAD", "LEFT_ARM", "RIGHT_ARM", "LEFT_LEG", "RIGHT_LEG", "TAIL", "WING_LEFT", "WING_RIGHT"),
-                description = "Semantic bone group for color coding and animation"
-            ),
-            "mirrorId" to Schema.string(description = "Opposite L/R joint id if symmetric, otherwise null", nullable = true)
-        ),
-        optionalProperties = listOf("parentId", "mirrorId")
-    )
-
-    private val weightSchema: Schema = Schema.obj(
-        properties = mapOf(
-            "jointId" to Schema.string(description = "Secondary influencing joint id"),
-            "weight" to Schema.double(description = "Influence weight between 0.05 and 0.45")
-        )
-    )
-
-    private val meshPartSchema: Schema = Schema.obj(
-        properties = mapOf(
-            "id" to Schema.string(description = "Unique snake_case part id"),
-            "name" to Schema.string(description = "Readable part name e.g. Chest Armor, Left Thigh"),
-            "jointId" to Schema.string(description = "Primary joint id this mesh segment attaches to"),
-            "shapeType" to Schema.enumeration(
-                values = listOf("ellipsoid", "capsule", "box", "tapered_cylinder", "sphere", "conical"),
-                description = "3D primitive shape best matching this anatomical or armor segment"
-            ),
-            "scale" to vec3Schema,
-            "offset" to vec3Schema,
-            "rotationDeg" to vec3Schema,
-            "colorHex" to Schema.string(description = "Sampled albedo hex color from image e.g. #CBD5E1"),
-            "metallic" to Schema.double(description = "0.0 matte fabric/organic to 1.0 polished metal"),
-            "roughness" to Schema.double(description = "0.1 glossy to 1.0 rough matte"),
-            "secondaryWeights" to Schema.array(
-                items = weightSchema,
-                description = "Up to 2 nearby parent/child joints for smooth skinning transitions"
-            )
-        ),
-        optionalProperties = listOf("secondaryWeights")
-    )
-
-    private val rigModelSchema: Schema = Schema.obj(
-        properties = mapOf(
-            "title" to Schema.string(description = "Short descriptive name of the 3D subject"),
-            "category" to Schema.string(description = "Detected rig category e.g. Humanoid, Quadruped, Mech, Creature, Prop"),
-            "description" to Schema.string(description = "One-sentence summary of the reconstructed geometry and skeleton"),
-            "confidence" to Schema.double(description = "Reconstruction confidence from 0.5 to 0.99"),
-            "riggingNotes" to Schema.string(description = "Concise notes on proportions, limb symmetry, and skin weighting"),
-            "joints" to Schema.array(
-                items = jointSchema,
-                description = "Full hierarchical skeleton ordered root-first with accurate Y-up right-handed offsets"
-            ),
-            "meshParts" to Schema.array(
-                items = meshPartSchema,
-                description = "Detailed 3D volumetric segments covering torso, head, limbs, armor/accessories, and tail matching image colors"
-            )
-        )
-    )
-
-    private val headCloneSchema: Schema = Schema.obj(
-        properties = mapOf(
-            "title" to Schema.string(description = "Short name for the cloned 3D head bust"),
-            "description" to Schema.string(description = "Brief visual summary of face, hair, eyes, and collar"),
-            "confidence" to Schema.double(description = "0.6 to 0.99 confidence score"),
-            "riggingNotes" to Schema.string(description = "Short note on detected facial proportions and styling"),
-            "skinHex" to Schema.string(description = "Primary skin hex color sampled from photo"),
-            "skinShadowHex" to Schema.string(description = "Slightly darker neck/jaw shading skin hex"),
-            "hairHex" to Schema.string(description = "Primary hair/helmet hex color"),
-            "hairAccentHex" to Schema.string(description = "Optional hair highlight/streak hex color", nullable = true),
-            "eyeIrisHex" to Schema.string(description = "Eye iris hex color"),
-            "eyeScleraHex" to Schema.string(description = "Eye sclera hex color usually #F1F5F9"),
-            "eyebrowHex" to Schema.string(description = "Eyebrow hex color"),
-            "lipHex" to Schema.string(description = "Natural lip hex color"),
-            "innerMouthHex" to Schema.string(description = "Dark inner oral cavity hex color e.g. #4A1D24"),
-            "cheekTintHex" to Schema.string(description = "Subtle warm cheek tint hex close to skin tone"),
-            "collarHex" to Schema.string(description = "Jacket/shirt/collar primary hex color"),
-            "collarAccentHex" to Schema.string(description = "Collar trim or glow accent hex color"),
-            "metallic" to Schema.double(description = "0.04 organic skin to 0.75 metallic droid head"),
-            "roughness" to Schema.double(description = "0.25 shiny to 0.75 matte"),
-            "faceWidthRatio" to Schema.double(description = "0.85 narrow to 1.20 wide"),
-            "faceHeightRatio" to Schema.double(description = "0.90 short to 1.20 elongated"),
-            "jawWidthRatio" to Schema.double(description = "0.75 tapered to 1.20 square"),
-            "chinLengthRatio" to Schema.double(description = "0.80 short to 1.20 prominent"),
-            "eyeSpacingRatio" to Schema.double(description = "0.90 close to 1.18 wide"),
-            "eyeSizeRatio" to Schema.double(description = "0.88 smaller to 1.28 expressive"),
-            "noseWidthRatio" to Schema.double(description = "0.80 slim to 1.25 broad"),
-            "noseLengthRatio" to Schema.double(description = "0.80 short to 1.22 long"),
-            "lipFullnessRatio" to Schema.double(description = "0.82 thin to 1.35 full"),
-            "mouthWidthRatio" to Schema.double(description = "0.85 narrow to 1.20 wide"),
-            "earSizeRatio" to Schema.double(description = "0.82 small to 1.22 prominent"),
-            "hairStyle" to Schema.enumeration(
-                values = listOf("SHORT", "MEDIUM", "LONG", "BUZZ", "BALD", "CURLY", "SPIKY", "HELMET"),
-                description = "Closest matching hair or helmet style"
-            ),
-            "hasGlasses" to Schema.boolean(description = "True if glasses/eyewear visible"),
-            "glassesHex" to Schema.string(description = "Glasses frame hex or #334155"),
-            "hasBeard" to Schema.boolean(description = "True if beard or mustache visible"),
-            "beardHex" to Schema.string(description = "Beard hex color or hair color")
-        ),
-        optionalProperties = listOf("hairAccentHex")
-    )
-
-    private val headChatSchema: Schema = Schema.obj(
-        properties = mapOf(
-            "reply" to Schema.string(description = "Friendly, concise conversational reply in 1-2 sentences matching the cloned character persona"),
-            "expression" to Schema.enumeration(
-                values = listOf("neutral", "happy", "surprised", "thinking", "curious", "sad"),
-                description = "Facial expression emotion that matches the reply"
-            )
-        )
-    )
-
-    private val armoryPieceSchema: Schema = Schema.obj(
-        properties = mapOf(
-            "name" to Schema.string(description = "Specific piece name e.g. Fluted Gothic Pauldrons, Sallet Helm, Velvet Tabard"),
-            "slot" to Schema.string(description = "Body slot e.g. Head, Neck, Shoulders, Chest, Waist, Arms, Hands, Legs, Feet, Shield, Cape"),
-            "material" to Schema.string(description = "Primary material e.g. Blackened Steel, Chainmail, Velvet, Leather"),
-            "colorHex" to Schema.string(description = "Sampled hex color e.g. #272A30")
-        )
-    )
-
-    private val armoryExtractionSchema: Schema = Schema.obj(
-        properties = mapOf(
-            "title" to Schema.string(description = "Short evocative name for this outfit or armor set (2-4 words)"),
-            "styleTag" to Schema.string(description = "Specific aesthetic tag e.g. Gothic Plate, Medieval Steel, Cyber Vampire, Victorian Gothic"),
-            "category" to Schema.enumeration(
-                values = listOf("Medieval", "Gothic", "Fantasy", "Cyberpunk", "Custom"),
-                description = "Broad collection filter category"
-            ),
-            "summary" to Schema.string(description = "Concise 1-2 sentence description of the extracted garments or armor silhouette"),
-            "paletteHexes" to Schema.array(
-                items = Schema.string(description = "Hex color string like #1F2937"),
-                description = "3 to 5 dominant color swatches sampled from the outfit or armor"
-            ),
-            "pieces" to Schema.array(
-                items = armoryPieceSchema,
-                description = "5 to 12 distinct extracted clothing, armor, or accessory pieces"
-            ),
-            "calloutPrompt" to Schema.string(description = "Clean studio white-background #FFFFFF ghost-mannequin callout sheet prompt recreating this exact outfit and accessories with no model inside")
-        )
-    )
-
-    private fun buildConfig(level: ThinkingLevel, schema: Schema = rigModelSchema) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = schema
-        maxOutputTokens = 8192
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
-    }
-
-    private val primaryModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.LOW, rigModelSchema)
-        )
-    }
-
-    private val fallbackModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL, rigModelSchema)
-        )
-    }
-
-    private val primaryHeadModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.LOW, headCloneSchema)
-        )
-    }
-
-    private val fallbackHeadModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL, headCloneSchema)
-        )
-    }
-
-    private val primaryChatModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.LOW, headChatSchema)
-        )
-    }
-
-    private val fallbackChatModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL, headChatSchema)
-        )
-    }
-
-    private val primaryArmoryModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.LOW, armoryExtractionSchema)
-        )
-    }
-
-    private val fallbackArmoryModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL, armoryExtractionSchema)
-        )
-    }
+class RigConversionRepository(
+    private val localLlmConfigProvider: () -> LocalLlmConfig
+) {
 
     suspend fun convertImageToRig(
         bitmap: Bitmap,
@@ -291,37 +43,14 @@ class RigConversionRepository {
     ): RiggedModel3D {
         val scaledBitmap = withContext(Dispatchers.Default) { downscaleForInference(bitmap) }
         val promptText = buildRiggingPrompt(category, density, learnedRulesPrompt)
-        val inputContent = content {
-            image(scaledBitmap)
-            text(promptText)
-        }
-
-        val jsonText = runWithFallback { model ->
-            val buffer = StringBuilder()
-            onProgress(ConversionStage.ANALYZING_SILHOUETTE, "Scanning subject silhouette and proportions…", 0)
-            model.generateContentStream(inputContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    val len = buffer.length
-                    val stage = when {
-                        buffer.contains("\"secondaryWeights\"") || len > 5200 -> ConversionStage.BINDING_WEIGHTS
-                        buffer.contains("\"meshParts\"") || len > 2800 -> ConversionStage.SYNTHESIZING_MESH
-                        buffer.contains("\"joints\"") || len > 400 -> ConversionStage.RIGGING_SKELETON
-                        else -> ConversionStage.ANALYZING_SILHOUETTE
-                    }
-                    val detail = when (stage) {
-                        ConversionStage.ANALYZING_SILHOUETTE -> "Extracting pose, colors, and limb landmarks…"
-                        ConversionStage.RIGGING_SKELETON -> "Generating hierarchical bone tree…"
-                        ConversionStage.SYNTHESIZING_MESH -> "Constructing volumetric 3D segments…"
-                        ConversionStage.BINDING_WEIGHTS -> "Computing smooth skin weight influences…"
-                        ConversionStage.FINALIZING -> "Normalizing coordinates and grounding…"
-                    }
-                    onProgress(stage, detail, len)
-                }
-            }
-            buffer.toString()
-        }
+        onProgress(ConversionStage.ANALYZING_SILHOUETTE, "Analyzing image with the configured local vision model…", 0)
+        val jsonText = LocalLlmClient.generateVisionJson(
+            config = localLlmConfigProvider(),
+            bitmap = scaledBitmap,
+            prompt = promptText,
+            maxTokens = 8192
+        )
+        onProgress(ConversionStage.SYNTHESIZING_MESH, "Local model returned structured rig data; validating geometry…", jsonText.length)
 
         if (jsonText.isBlank()) {
             throw IllegalStateException("The model returned an empty 3D rig response.")
@@ -349,37 +78,25 @@ Estimate accurate facial proportion ratios around 1.0 (faceWidthRatio, faceHeigh
 Pick the closest hairStyle from SHORT, MEDIUM, LONG, BUZZ, BALD, CURLY, SPIKY, HELMET.
         """.trimIndent()
 
-        val inputContent = content {
-            image(scaledBitmap)
-            text(promptText)
-        }
+        onProgress(ConversionStage.ANALYZING_SILHOUETTE, "Analyzing facial image with the local vision model…", 0)
+        val jsonText = LocalLlmClient.generateVisionJson(
+            config = localLlmConfigProvider(),
+            bitmap = scaledBitmap,
+            prompt = promptText + """
 
-        val jsonText = runWithFallback(primaryHeadModel, fallbackHeadModel) { model ->
-            val buffer = StringBuilder()
-            onProgress(ConversionStage.ANALYZING_SILHOUETTE, "Scanning facial landmarks and skin/hair tones…", 0)
-            model.generateContentStream(inputContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    val len = buffer.length
-                    val stage = when {
-                        len > 900 -> ConversionStage.BINDING_WEIGHTS
-                        len > 500 -> ConversionStage.RIGGING_SKELETON
-                        len > 200 -> ConversionStage.SYNTHESIZING_MESH
-                        else -> ConversionStage.ANALYZING_SILHOUETTE
-                    }
-                    val detail = when (stage) {
-                        ConversionStage.ANALYZING_SILHOUETTE -> "Extracting iris, brow, lip, and hair colors…"
-                        ConversionStage.SYNTHESIZING_MESH -> "Sculpting layered facial mesh geometry…"
-                        ConversionStage.RIGGING_SKELETON -> "Generating 62-joint facial rig hierarchy…"
-                        ConversionStage.BINDING_WEIGHTS -> "Binding eyes, lids, brows, jaw, and lip weights…"
-                        ConversionStage.FINALIZING -> "Calibrating close-up portrait camera…"
-                    }
-                    onProgress(stage, detail, len)
-                }
-            }
-            buffer.toString()
-        }
+Return ONLY one valid JSON object with these fields:
+title, description, confidence, riggingNotes, skinHex, skinShadowHex, hairHex, hairAccentHex,
+eyeIrisHex, eyeScleraHex, eyebrowHex, lipHex, innerMouthHex, cheekTintHex, collarHex,
+collarAccentHex, metallic, roughness, faceWidthRatio, faceHeightRatio, jawWidthRatio,
+chinLengthRatio, eyeSpacingRatio, eyeSizeRatio, noseWidthRatio, noseLengthRatio,
+lipFullnessRatio, mouthWidthRatio, earSizeRatio, hairStyle, hasGlasses, glassesHex,
+hasBeard, beardHex.
+Use numeric values for all ratios and material values. hairStyle must be SHORT, MEDIUM, LONG,
+BUZZ, BALD, CURLY, SPIKY, or HELMET. Do not include markdown or commentary.
+""".trimIndent(),
+            maxTokens = 4096
+        )
+        onProgress(ConversionStage.SYNTHESIZING_MESH, "Local model returned facial profile; assembling rig…", jsonText.length)
 
         if (jsonText.isBlank()) {
             throw IllegalStateException("The model returned an empty head clone profile.")
@@ -433,34 +150,13 @@ Pick the closest hairStyle from SHORT, MEDIUM, LONG, BUZZ, BALD, CURLY, SPIKY, H
         history: List<HeadChatMessage>,
         userMessage: String
     ): Pair<String, FacialExpression> {
-        val transcript = history.takeLast(6).joinToString("\n") { msg ->
-            if (msg.isUser) "User: ${msg.text}" else "${model.title}: ${msg.text}"
-        }
-        val prompt = """
-You are speaking directly through an animated 3D cloned head bust named "${model.title}" (${model.description}) rigged with ${model.joints.size} facial joints in a close-up chat window.
-Reply naturally, warmly, and concisely in 1-2 short sentences suitable for real-time lip-sync speech.
-Select the matching facial expression from: neutral, happy, surprised, thinking, curious, sad.
-
-Recent conversation:
-$transcript
-User: $userMessage
-        """.trimIndent()
-
-        val jsonText = runWithFallback(primaryChatModel, fallbackChatModel) { gm ->
-            val buffer = StringBuilder()
-            gm.generateContentStream(prompt).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
-            }
-            buffer.toString()
-        }
-
-        if (jsonText.isBlank()) {
-            throw IllegalStateException("Empty chat response received.")
-        }
-        val obj = JSONObject(jsonText)
-        val reply = obj.optString("reply", "I'm ready to chat!").ifBlank { "I'm ready to chat!" }
-        val expr = FacialExpression.fromName(obj.optString("expression", "neutral"))
-        return reply to expr
+        return LocalLlmClient.sendChatReply(
+            config = localLlmConfigProvider(),
+            model = model,
+            history = history,
+            userMessage = userMessage,
+            knowledgeContext = ""
+        )
     }
 
     suspend fun extractArmoryItemFromImage(
@@ -482,18 +178,18 @@ Return:
 - calloutPrompt: a crisp white-background (#FFFFFF) ghost-mannequin full outfit callout sheet prompt describing every garment and surrounding matching accessories, editorial & PG-13, no text/watermarks.
         """.trimIndent()
 
-        val inputContent = content {
-            image(scaledBitmap)
-            text(prompt)
-        }
+        val jsonText = LocalLlmClient.generateVisionJson(
+            config = localLlmConfigProvider(),
+            bitmap = scaledBitmap,
+            prompt = prompt + """
 
-        val jsonText = runWithFallback(primaryArmoryModel, fallbackArmoryModel) { gm ->
-            val buffer = StringBuilder()
-            gm.generateContentStream(inputContent).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
-            }
-            buffer.toString()
-        }
+Return ONLY one valid JSON object with fields title, styleTag, category, summary,
+paletteHexes (array of 3-5 hex strings), pieces (array of 5-12 objects with name, slot,
+material, colorHex), and calloutPrompt. category must be Medieval, Gothic, Fantasy,
+Cyberpunk, or Custom. No markdown or commentary.
+""".trimIndent(),
+            maxTokens = 4096
+        )
 
         if (jsonText.isBlank()) {
             throw IllegalStateException("The model returned an empty outfit breakdown.")
@@ -540,45 +236,6 @@ Return:
                 createdAtMs = System.currentTimeMillis()
             )
         }
-    }
-
-    private suspend fun <T> runWithFallback(block: suspend (GenerativeModel) -> T): T =
-        runWithFallback(primaryModel, fallbackModel, block)
-
-    private suspend fun <T> runWithFallback(
-        primary: GenerativeModel,
-        fallback: GenerativeModel,
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                throw e
-            }
-            Log.w(TAG, "Primary model transient error; falling back", e)
-        }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
     }
 
     private fun buildRiggingPrompt(
@@ -629,6 +286,15 @@ Mesh Geometry & Material Rules:
 - Populate `secondaryWeights` (1-2 nearby parent/child joints with weights 0.1-0.35) on limb, garment, and torso parts for smooth skeletal skinning.
 
 Be precise, clean, and concise with strings so the entire rig JSON fits comfortably within the output budget.
+
+Return ONLY one valid JSON object with exactly these top-level fields:
+"title", "category", "description", "confidence", "riggingNotes", "joints", "meshParts".
+Each joint must contain "id", "name", "parentId" (null for the single root), "restOffset" ({x,y,z}),
+"radius", "boneGroup", and "mirrorId" (null if not mirrored).
+Each meshPart must contain "id", "name", "jointId", "shapeType", "scale" ({x,y,z}),
+"offset" ({x,y,z}), "rotationDeg" ({x,y,z}), "colorHex", "metallic", "roughness",
+and "secondaryWeights" (array of {jointId,weight}).
+Use only JSON values, no markdown fences, no prose, no trailing commas.
         """.trimIndent()
     }
 
