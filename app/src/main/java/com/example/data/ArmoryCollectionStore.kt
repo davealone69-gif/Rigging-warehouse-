@@ -12,10 +12,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
 private const val TAG = "ArmoryCollectionStore"
 private const val COLLECTION_DIR = "armory_collection"
 private const val INDEX_FILE = "items.json"
+private const val MAX_THUMBNAIL_EDGE = 512
 
 class ArmoryCollectionStore(private val context: Context) {
 
@@ -37,11 +39,48 @@ class ArmoryCollectionStore(private val context: Context) {
     }
 
     suspend fun saveItem(item: CollectedArmoryItem, bitmap: Bitmap): CollectedArmoryItem = withContext(Dispatchers.IO) {
+        check(!bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
+            "The selected image is no longer available. Please select it again."
+        }
+        check(baseDir.isDirectory) { "Unable to create the Armory collection folder." }
+
         val safeName = item.id.replace(Regex("[^a-zA-Z0-9_-]"), "_") + ".jpg"
         val thumbFile = File(baseDir, safeName)
-        FileOutputStream(thumbFile).use { fos ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+        val tempFile = File(baseDir, "$safeName.tmp")
+        val maxEdge = maxOf(bitmap.width, bitmap.height)
+        val thumbnail = if (maxEdge > MAX_THUMBNAIL_EDGE) {
+            val scale = MAX_THUMBNAIL_EDGE.toFloat() / maxEdge.toFloat()
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            bitmap
         }
+
+        try {
+            FileOutputStream(tempFile).use { fos ->
+                check(thumbnail.compress(Bitmap.CompressFormat.JPEG, 82, fos)) {
+                    "Unable to encode the collection thumbnail."
+                }
+                fos.flush()
+                fos.fd.sync()
+            }
+            if (thumbFile.exists() && !thumbFile.delete()) {
+                throw IOException("Unable to replace the previous collection thumbnail.")
+            }
+            check(tempFile.renameTo(thumbFile)) {
+                "Unable to finish saving the collection thumbnail."
+            }
+        } catch (e: Exception) {
+            tempFile.delete()
+            throw e
+        } finally {
+            if (thumbnail !== bitmap && !thumbnail.isRecycled) thumbnail.recycle()
+        }
+
         val saved = item.copy(thumbnailPath = thumbFile.absolutePath)
         val existing = loadAll().filterNot { it.id == saved.id }
         val updated = listOf(saved) + existing
@@ -76,7 +115,23 @@ class ArmoryCollectionStore(private val context: Context) {
     }
 
     private fun writeIndex(items: List<CollectedArmoryItem>) {
-        indexFile.writeText(serializeItemsJson(items), Charsets.UTF_8)
+        val tempFile = File(baseDir, "$INDEX_FILE.tmp")
+        try {
+            FileOutputStream(tempFile).use { fos ->
+                fos.write(serializeItemsJson(items).toByteArray(Charsets.UTF_8))
+                fos.flush()
+                fos.fd.sync()
+            }
+            if (indexFile.exists() && !indexFile.delete()) {
+                throw IOException("Unable to replace the Armory collection index.")
+            }
+            check(tempFile.renameTo(indexFile)) {
+                "Unable to finish saving the Armory collection index."
+            }
+        } catch (e: Exception) {
+            tempFile.delete()
+            throw e
+        }
     }
 
     companion object {
