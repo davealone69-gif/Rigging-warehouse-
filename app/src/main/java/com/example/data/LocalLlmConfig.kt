@@ -4,8 +4,8 @@ import android.content.Context
 
 data class LocalLlmConfig(
     val enabled: Boolean = false,
-    val baseUrl: String = "",
-    val modelName: String = "",
+    val baseUrl: String = "http://127.0.0.1:11434/v1",
+    val modelName: String = "llama3.2:3b",
     val visionModelName: String = "",
     val apiKey: String = "",
     val includeKnowledgeContext: Boolean = true
@@ -29,7 +29,7 @@ object LocalLlmPresets {
         LocalLlmPreset(
             id = "ollama",
             label = "Ollama",
-            defaultUrl = "http://192.168.1.100:11434/v1",
+            defaultUrl = "http://127.0.0.1:11434/v1",
             exampleModel = "llama3.2"
         ),
         LocalLlmPreset(
