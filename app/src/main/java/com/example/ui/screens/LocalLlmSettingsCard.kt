@@ -86,6 +86,7 @@ fun LocalLlmSettingsCard(
     var draftEnabled by remember(savedConfig) { mutableStateOf(savedConfig.enabled) }
     var draftUrl by remember(savedConfig) { mutableStateOf(savedConfig.baseUrl) }
     var draftModel by remember(savedConfig) { mutableStateOf(savedConfig.modelName) }
+    var draftVisionModel by remember(savedConfig) { mutableStateOf(savedConfig.visionModelName) }
     var draftApiKey by remember(savedConfig) { mutableStateOf(savedConfig.apiKey) }
     var draftInjectKb by remember(savedConfig) { mutableStateOf(savedConfig.includeKnowledgeContext) }
     var showApiKey by remember { mutableStateOf(false) }
@@ -98,6 +99,7 @@ fun LocalLlmSettingsCard(
         enabled = draftEnabled,
         baseUrl = draftUrl,
         modelName = draftModel,
+        visionModelName = draftVisionModel,
         apiKey = draftApiKey,
         includeKnowledgeContext = draftInjectKb
     )
@@ -183,15 +185,15 @@ fun LocalLlmSettingsCard(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Use Local LLM for Close-Up Chat",
+                                text = "Use Local AI for all rigging and chat",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = if (draftEnabled) {
-                                    "Routes chat to your OpenAI-compatible server."
+                                    "Routes rig conversion, head cloning, armory extraction and chat to your local server. No Firebase or hosted fallback."
                                 } else {
-                                    "Built-in AI handles chat until you turn this on."
+                                    "All AI tasks require this local server. No cloud AI fallback is available."
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -271,6 +273,22 @@ fun LocalLlmSettingsCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("local_llm_model_input")
+                    )
+
+                    OutlinedTextField(
+                        value = draftVisionModel,
+                        onValueChange = { draftVisionModel = it },
+                        label = { Text("Vision model name") },
+                        placeholder = { Text("qwen2.5vl:3b or llava:7b") },
+                        supportingText = {
+                            Text("Image-to-rig, head cloning and armory extraction require a vision-capable model. Leave blank to reuse the text model.")
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = fieldColors,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("local_llm_vision_model_input")
                     )
 
                     if (discoveredModels.isNotEmpty()) {
