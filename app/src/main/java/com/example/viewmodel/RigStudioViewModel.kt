@@ -810,7 +810,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 Log.e(TAG, "Close-up chat failed", e)
                 val isLocal = _state.value.localLlmConfig.isReadyForChat()
                 val msg = if (isLocal) {
-                    "Local LLM unreachable: ${e.localizedMessage ?: "check server URL"}. Disable Local LLM in Diagnostics & AI DB to switch back."
+                    "Local AI unavailable: ${e.localizedMessage ?: "check the local Ollama server, model and connection settings"}."
                 } else {
                     e.localizedMessage ?: "Failed to generate reply."
                 }
@@ -1431,9 +1431,9 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 localLlmConfig = cleaned,
                 statusMessage = when {
-                    cleaned.isReadyForChat() -> "Saved Local LLM (${cleaned.displayModelName()}). Active for Close-Up Chat."
+                    cleaned.isReadyForChat() -> "Saved local AI (${cleaned.displayModelName()}). Active for rigging, head cloning, armory and chat."
                     draft.enabled && normalizedUrl.isBlank() -> "Enter a server URL first to enable Local LLM."
-                    else -> "Saved Local LLM settings. Built-in AI stays active."
+                    else -> "Saved local AI settings. Enable the local endpoint to use rigging and chat."
                 }
             )
         }
@@ -1470,7 +1470,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 localLlmTestStatus = null,
                 localLlmTestSuccess = null,
                 discoveredLocalModels = emptyList(),
-                statusMessage = "Cleared Local LLM settings. Built-in AI is active."
+                statusMessage = "Cleared local AI settings. Configure Ollama before running AI rigging or chat."
             )
         }
     }
