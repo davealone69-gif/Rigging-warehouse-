@@ -58,7 +58,7 @@
     <string name="action_export_agent_skill">Skill Pack (.md)</string>
     <string name="action_copy_knowledge_json">Copy JSON</string>
     <string name="label_local_llm_title">Plug-In Local LLM</string>
-    <string name="label_local_llm_subtitle">Connect Ollama, LM Studio, or llama.cpp anytime. Built-in AI stays active when off.</string>
+    <string name="label_local_llm_subtitle">Connect a local Ollama, LM Studio, or llama.cpp server. All AI features run locally; there is no cloud fallback.</string>
     <string name="action_test_connection">Test Connection</string>
     <string name="action_save_llm">Save Settings</string>
     <string name="action_clear_llm">Clear</string>
