@@ -51,7 +51,8 @@ data class LocalLlmTestResult(
     val ok: Boolean,
     val latencyMs: Long,
     val message: String,
-    val discoveredModels: List<String> = emptyList()
+    val discoveredModels: List<String> = emptyList(),
+    val modelsReady: Boolean? = null
 )
 
 class LocalLlmStore(context: Context) {
