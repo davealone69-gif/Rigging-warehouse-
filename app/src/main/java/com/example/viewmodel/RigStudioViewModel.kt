@@ -16,6 +16,8 @@ import com.example.data.ImageScraperClient
 import com.example.data.LocalLlmClient
 import com.example.data.LocalLlmConfig
 import com.example.data.LocalLlmStore
+import com.example.data.LocalLlmTestResult
+import com.example.data.TermuxOllamaStarter
 import com.example.data.RigConversionRepository
 import com.example.data.SamplePresets
 import com.example.data.db.DiagnosticReportEntity
@@ -143,6 +145,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
     val state: StateFlow<RigStudioScreenState> = _state.asStateFlow()
 
     private var conversionJob: Job? = null
+    private var localLlmMonitorJob: Job? = null
     private var speechTimerJob: Job? = null
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
@@ -152,6 +155,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
         initTts(application)
         loadArmoryCollection()
         initKnowledgeDatabase()
+        startLocalLlmMonitoring()
     }
 
     private fun initTts(app: Application) {
@@ -183,6 +187,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
     override fun onCleared() {
         super.onCleared()
         speechTimerJob?.cancel()
+        localLlmMonitorJob?.cancel()
         tts?.stop()
         tts?.shutdown()
     }
@@ -1433,6 +1438,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
         val cleaned = draft.copy(
             baseUrl = normalizedUrl,
             modelName = draft.modelName.trim(),
+            visionModelName = draft.visionModelName.trim(),
             apiKey = draft.apiKey.trim(),
             enabled = draft.enabled && normalizedUrl.isNotBlank()
         )
@@ -1440,35 +1446,104 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
         _state.update {
             it.copy(
                 localLlmConfig = cleaned,
+                localLlmTestStatus = if (cleaned.isReadyForChat()) "Checking saved local AI endpoint…" else null,
+                localLlmTestSuccess = null,
+                discoveredLocalModels = emptyList(),
                 statusMessage = when {
-                    cleaned.isReadyForChat() -> "Saved local AI (${cleaned.displayModelName()}). Active for rigging, head cloning, armory and chat."
+                    cleaned.isReadyForChat() -> "Saved local AI settings. Checking the server before marking it connected."
                     draft.enabled && normalizedUrl.isBlank() -> "Enter a server URL first to enable Local LLM."
                     else -> "Saved local AI settings. Enable the local endpoint to use rigging and chat."
                 }
             )
         }
+        if (cleaned.isReadyForChat()) {
+            viewModelScope.launch {
+                startOllamaIfLocal(cleaned)
+                checkLocalLlmConnection(cleaned)
+            }
+        }
     }
 
     fun testLocalLlmConnection(draft: LocalLlmConfig) {
         if (_state.value.isTestingLocalLlm) return
-        viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    isTestingLocalLlm = true,
-                    localLlmTestStatus = "Connecting to ${draft.baseUrl.trim()}…",
-                    localLlmTestSuccess = null
-                )
-            }
-            val result = LocalLlmClient.testConnection(draft)
+        viewModelScope.launch { checkLocalLlmConnection(draft) }
+    }
+
+    private suspend fun checkLocalLlmConnection(config: LocalLlmConfig) {
+        if (!config.isReadyForChat()) {
             _state.update {
                 it.copy(
                     isTestingLocalLlm = false,
-                    localLlmTestStatus = result.message,
-                    localLlmTestSuccess = result.ok,
-                    discoveredLocalModels = result.discoveredModels,
-                    statusMessage = result.message
+                    localLlmTestStatus = "Local AI is disabled or incomplete.",
+                    localLlmTestSuccess = false,
+                    discoveredLocalModels = emptyList()
                 )
             }
+            return
+        }
+        _state.update {
+            it.copy(
+                isTestingLocalLlm = true,
+                localLlmTestStatus = "Checking ${config.baseUrl.trim()}…",
+                localLlmTestSuccess = null
+            )
+        }
+        val result = try {
+            LocalLlmClient.testConnection(config)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LocalLlmTestResult(
+                ok = false,
+                latencyMs = 0L,
+                message = "Connection check failed: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            )
+        }
+        _state.update {
+            it.copy(
+                isTestingLocalLlm = false,
+                localLlmTestStatus = result.message,
+                localLlmTestSuccess = result.ok,
+                discoveredLocalModels = result.discoveredModels,
+                statusMessage = result.message
+            )
+        }
+    }
+
+    private fun startLocalLlmMonitoring() {
+        if (localLlmMonitorJob?.isActive == true) return
+        localLlmMonitorJob = viewModelScope.launch {
+            val initial = _state.value.localLlmConfig
+            if (initial.isReadyForChat()) {
+                startOllamaIfLocal(initial)
+            }
+            while (true) {
+                val current = _state.value.localLlmConfig
+                if (current.isReadyForChat() && !_state.value.isTestingLocalLlm) {
+                    checkLocalLlmConnection(current)
+                }
+                delay(30_000L)
+            }
+        }
+    }
+
+    private suspend fun startOllamaIfLocal(config: LocalLlmConfig) {
+        val uri = runCatching { android.net.Uri.parse(config.baseUrl) }.getOrNull() ?: return
+        val host = uri.host?.lowercase().orEmpty()
+        val isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
+        if (!isLoopback || uri.port != 11434) return
+
+        _state.update {
+            it.copy(
+                localLlmTestStatus = "Starting local Ollama service through Termux…",
+                localLlmTestSuccess = null
+            )
+        }
+        val error = TermuxOllamaStarter.start(getApplication())
+        if (error != null) {
+            _state.update { it.copy(localLlmTestStatus = error) }
+        } else {
+            delay(1_500L)
         }
     }
 
