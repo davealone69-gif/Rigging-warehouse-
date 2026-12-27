@@ -123,16 +123,34 @@ object LocalLlmClient {
                     return@withContext LocalLlmTestResult(ok = false, latencyMs = latency, message = hint)
                 }
                 val models = parseModelsList(bodyText)
-                val modelSummary = if (models.isEmpty()) {
-                    "Connected (${latency}ms). No model IDs listed — type your model name manually."
+                val requiredModels = listOf(config.modelName, config.imageModelName())
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                val missingModels = if (models.isEmpty()) {
+                    emptyList()
                 } else {
-                    "Connected (${latency}ms) • ${models.size} model(s) ready."
+                    requiredModels.filterNot { requested ->
+                        models.any { installed ->
+                            installed.equals(requested, ignoreCase = true) ||
+                                installed.removeSuffix(":latest").equals(requested.removeSuffix(":latest"), ignoreCase = true)
+                        }
+                    }
+                }
+                val modelSummary = when {
+                    models.isEmpty() ->
+                        "Server connected (${latency}ms). It did not list model IDs, so model availability could not be verified."
+                    missingModels.isNotEmpty() ->
+                        "Server connected (${latency}ms), but selected model(s) are not installed: ${missingModels.joinToString()}. Choose an installed model ID or install the missing model."
+                    else ->
+                        "Connected (${latency}ms) • text and vision model IDs found."
                 }
                 LocalLlmTestResult(
                     ok = true,
                     latencyMs = latency,
                     message = modelSummary,
-                    discoveredModels = models
+                    discoveredModels = models,
+                    modelsReady = if (models.isEmpty()) null else missingModels.isEmpty()
                 )
             }
         } catch (e: IOException) {
