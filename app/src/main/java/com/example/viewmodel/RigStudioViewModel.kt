@@ -129,6 +129,7 @@ data class RigStudioScreenState(
     val localLlmTestStatus: String? = null,
     val localLlmTestSuccess: Boolean? = null,
     val discoveredLocalModels: List<String> = emptyList(),
+    val localLlmModelsReady: Boolean? = null,
     val isExportingZip: Boolean = false,
     val statusMessage: String? = null
 )
@@ -1449,6 +1450,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 localLlmTestStatus = if (cleaned.isReadyForChat()) "Checking saved local AI endpoint…" else null,
                 localLlmTestSuccess = null,
                 discoveredLocalModels = emptyList(),
+                localLlmModelsReady = null,
                 statusMessage = when {
                     cleaned.isReadyForChat() -> "Saved local AI settings. Checking the server before marking it connected."
                     draft.enabled && normalizedUrl.isBlank() -> "Enter a server URL first to enable Local LLM."
@@ -1505,6 +1507,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 localLlmTestStatus = result.message,
                 localLlmTestSuccess = result.ok,
                 discoveredLocalModels = result.discoveredModels,
+                localLlmModelsReady = result.modelsReady,
                 statusMessage = result.message
             )
         }
@@ -1555,6 +1558,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 localLlmTestStatus = null,
                 localLlmTestSuccess = null,
                 discoveredLocalModels = emptyList(),
+                localLlmModelsReady = null,
                 statusMessage = "Cleared local AI settings. Configure Ollama before running AI rigging or chat."
             )
         }
