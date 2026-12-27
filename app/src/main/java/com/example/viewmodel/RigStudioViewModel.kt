@@ -127,6 +127,7 @@ data class RigStudioScreenState(
     val localLlmConfig: LocalLlmConfig = LocalLlmConfig(),
     val isTestingLocalLlm: Boolean = false,
     val localLlmTestStatus: String? = null,
+    val localLlmAutoStartStatus: String? = null,
     val localLlmTestSuccess: Boolean? = null,
     val discoveredLocalModels: List<String> = emptyList(),
     val localLlmModelsReady: Boolean? = null,
@@ -1448,6 +1449,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 localLlmConfig = cleaned,
                 localLlmTestStatus = if (cleaned.isReadyForChat()) "Checking saved local AI endpoint…" else null,
+                localLlmAutoStartStatus = null,
                 localLlmTestSuccess = null,
                 discoveredLocalModels = emptyList(),
                 localLlmModelsReady = null,
@@ -1501,14 +1503,20 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 message = "Connection check failed: ${e.localizedMessage ?: e.javaClass.simpleName}"
             )
         }
+        val autoStartStatus = _state.value.localLlmAutoStartStatus
+        val displayMessage = if (autoStartStatus.isNullOrBlank()) {
+            result.message
+        } else {
+            "${result.message}\nAuto-start: $autoStartStatus"
+        }
         _state.update {
             it.copy(
                 isTestingLocalLlm = false,
-                localLlmTestStatus = result.message,
+                localLlmTestStatus = displayMessage,
                 localLlmTestSuccess = result.ok,
                 discoveredLocalModels = result.discoveredModels,
                 localLlmModelsReady = result.modelsReady,
-                statusMessage = result.message
+                statusMessage = displayMessage
             )
         }
     }
@@ -1543,11 +1551,10 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         val error = TermuxOllamaStarter.start(getApplication())
-        if (error != null) {
-            _state.update { it.copy(localLlmTestStatus = error) }
-        } else {
-            delay(1_500L)
+        _state.update {
+            it.copy(localLlmAutoStartStatus = error ?: "Start request accepted by Termux.")
         }
+        if (error == null) delay(1_500L)
     }
 
     fun clearLocalLlmConfig() {
@@ -1556,6 +1563,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 localLlmConfig = LocalLlmConfig(),
                 localLlmTestStatus = null,
+                localLlmAutoStartStatus = null,
                 localLlmTestSuccess = null,
                 discoveredLocalModels = emptyList(),
                 localLlmModelsReady = null,
