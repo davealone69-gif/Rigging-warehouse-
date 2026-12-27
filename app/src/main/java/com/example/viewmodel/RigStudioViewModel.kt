@@ -1458,7 +1458,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             )
         }
-        if (cleaned.isReadyForChat()) {
+        if (cleaned.baseUrl.isNotBlank() && cleaned.modelName.isNotBlank()) {
             viewModelScope.launch {
                 startOllamaIfLocal(cleaned)
                 checkLocalLlmConnection(cleaned)
@@ -1472,7 +1472,7 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private suspend fun checkLocalLlmConnection(config: LocalLlmConfig) {
-        if (!config.isReadyForChat()) {
+        if (config.baseUrl.isBlank() || config.modelName.isBlank()) {
             _state.update {
                 it.copy(
                     isTestingLocalLlm = false,
@@ -1517,12 +1517,12 @@ class RigStudioViewModel(application: Application) : AndroidViewModel(applicatio
         if (localLlmMonitorJob?.isActive == true) return
         localLlmMonitorJob = viewModelScope.launch {
             val initial = _state.value.localLlmConfig
-            if (initial.isReadyForChat()) {
+            if (initial.baseUrl.isNotBlank()) {
                 startOllamaIfLocal(initial)
             }
             while (true) {
                 val current = _state.value.localLlmConfig
-                if (current.isReadyForChat() && !_state.value.isTestingLocalLlm) {
+                if (current.baseUrl.isNotBlank() && current.modelName.isNotBlank() && !_state.value.isTestingLocalLlm) {
                     checkLocalLlmConnection(current)
                 }
                 delay(30_000L)
