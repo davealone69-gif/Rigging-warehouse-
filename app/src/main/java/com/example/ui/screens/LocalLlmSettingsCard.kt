@@ -108,16 +108,18 @@ fun LocalLlmSettingsCard(
     // an endpoint connected until a real /models request has succeeded.
     val badgeColor = when {
         isTesting -> RigCyan
-        savedConfig.isReadyForChat() && testSuccess == true && modelsReady == false -> RigAmber
-        savedConfig.isReadyForChat() && testSuccess == true -> RigMint
-        savedConfig.isReadyForChat() && testSuccess == false -> RigCoral
+        savedConfig.baseUrl.isNotBlank() && testSuccess == true && modelsReady == false -> RigAmber
+        savedConfig.baseUrl.isNotBlank() && testSuccess == true && savedConfig.enabled -> RigMint
+        savedConfig.baseUrl.isNotBlank() && testSuccess == true -> RigCyan
+        savedConfig.baseUrl.isNotBlank() && testSuccess == false -> RigCoral
         else -> RigAmber
     }
     val badgeText = when {
         isTesting -> "CHECKING"
-        savedConfig.isReadyForChat() && testSuccess == true && modelsReady == false -> "MODEL MISSING"
-        savedConfig.isReadyForChat() && testSuccess == true -> "CONNECTED"
-        savedConfig.isReadyForChat() && testSuccess == false -> "OFFLINE"
+        savedConfig.baseUrl.isNotBlank() && testSuccess == true && modelsReady == false -> "MODEL MISSING"
+        savedConfig.baseUrl.isNotBlank() && testSuccess == true && savedConfig.enabled -> "CONNECTED"
+        savedConfig.baseUrl.isNotBlank() && testSuccess == true -> "CONNECTED · DISABLED"
+        savedConfig.baseUrl.isNotBlank() && testSuccess == false -> "OFFLINE"
         savedConfig.isReadyForChat() -> "NOT CHECKED"
         savedConfig.baseUrl.isNotBlank() -> "STANDBY"
         else -> "ADD LATER"
