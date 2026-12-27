@@ -103,16 +103,19 @@ fun LocalLlmSettingsCard(
         apiKey = draftApiKey,
         includeKnowledgeContext = draftInjectKb
     )
+    // "ACTIVE" only described a saved toggle, not a live connection. Never label
+    // an endpoint connected until a real /models request has succeeded.
     val badgeColor = when {
+        isTesting -> RigCyan
         savedConfig.isReadyForChat() && testSuccess == true -> RigMint
         savedConfig.isReadyForChat() && testSuccess == false -> RigCoral
-        savedConfig.isReadyForChat() -> RigCyan
         else -> RigAmber
     }
     val badgeText = when {
+        isTesting -> "CHECKING"
         savedConfig.isReadyForChat() && testSuccess == true -> "CONNECTED"
         savedConfig.isReadyForChat() && testSuccess == false -> "OFFLINE"
-        savedConfig.isReadyForChat() -> "ACTIVE"
+        savedConfig.isReadyForChat() -> "NOT CHECKED"
         savedConfig.baseUrl.isNotBlank() -> "STANDBY"
         else -> "ADD LATER"
     }
