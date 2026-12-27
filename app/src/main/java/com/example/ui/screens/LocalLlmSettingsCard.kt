@@ -116,9 +116,7 @@ fun LocalLlmSettingsCard(
     }
     val badgeText = when {
         isTesting -> "CHECKING"
-        savedConfig.baseUrl.isNotBlank() && testSuccess == true && modelsReady == false -> "MODEL MISSING"
-        savedConfig.baseUrl.isNotBlank() && testSuccess == true && savedConfig.enabled -> "CONNECTED"
-        savedConfig.baseUrl.isNotBlank() && testSuccess == true -> "CONNECTED · DISABLED"
+        savedConfig.baseUrl.isNotBlank() && testSuccess == true -> "SERVER ONLINE"
         savedConfig.baseUrl.isNotBlank() && testSuccess == false -> "OFFLINE"
         savedConfig.isReadyForChat() -> "NOT CHECKED"
         savedConfig.baseUrl.isNotBlank() -> "STANDBY"
