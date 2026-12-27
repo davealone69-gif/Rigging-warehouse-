@@ -489,6 +489,7 @@ fun DiagnosticsScreen(
                     isTesting = state.isTestingLocalLlm,
                     testStatus = state.localLlmTestStatus,
                     testSuccess = state.localLlmTestSuccess,
+                    modelsReady = state.localLlmModelsReady,
                     discoveredModels = state.discoveredLocalModels,
                     onSave = onSaveLocalLlm,
                     onTest = onTestLocalLlm,
