@@ -76,6 +76,7 @@ fun LocalLlmSettingsCard(
     isTesting: Boolean,
     testStatus: String?,
     testSuccess: Boolean?,
+    modelsReady: Boolean?,
     discoveredModels: List<String>,
     onSave: (LocalLlmConfig) -> Unit,
     onTest: (LocalLlmConfig) -> Unit,
@@ -107,12 +108,14 @@ fun LocalLlmSettingsCard(
     // an endpoint connected until a real /models request has succeeded.
     val badgeColor = when {
         isTesting -> RigCyan
+        savedConfig.isReadyForChat() && testSuccess == true && modelsReady == false -> RigAmber
         savedConfig.isReadyForChat() && testSuccess == true -> RigMint
         savedConfig.isReadyForChat() && testSuccess == false -> RigCoral
         else -> RigAmber
     }
     val badgeText = when {
         isTesting -> "CHECKING"
+        savedConfig.isReadyForChat() && testSuccess == true && modelsReady == false -> "MODEL MISSING"
         savedConfig.isReadyForChat() && testSuccess == true -> "CONNECTED"
         savedConfig.isReadyForChat() && testSuccess == false -> "OFFLINE"
         savedConfig.isReadyForChat() -> "NOT CHECKED"
