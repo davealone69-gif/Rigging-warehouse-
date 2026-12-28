@@ -23,8 +23,8 @@ object LocalLlmClient {
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val THINK_BLOCK_REGEX = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE)
-    private val CODE_FENCE_JSON_REGEX = Regex("```(?:json)?\\s*(\\{[\\s\\S]*?})\\s*```", RegexOption.IGNORE_CASE)
-    private val FIRST_JSON_OBJ_REGEX = Regex("\\{[\\s\\S]*}")
+    private val CODE_FENCE_JSON_REGEX = Regex("```(?:json)?\\s*(\\{[\\s\\S]*?\\})\\s*```", RegexOption.IGNORE_CASE)
+    private val FIRST_JSON_OBJ_REGEX = Regex("\\{[\\s\\S]*\\}")
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
